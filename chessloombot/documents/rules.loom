@@ -1,0 +1,91 @@
+// a8=0, h1=63. Positive pieces are white. p contains all FEN state.
+let startPos = ["b":[-4,-2,-3,-5,-6,-3,-2,-4,-1,-1,-1,-1,-1,-1,-1,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,4,2,3,5,6,3,2,4],"s":1,"ep":-1,"rights":"KQkq","half":0,"full":1]
+let files8 = ["a","b","c","d","e","f","g","h"]
+let letters = ["","P","N","B","R","Q","K"]
+let lines8 = [-9,-8,-7,-1,1,7,8,9]
+let jumps = [-17,-15,-10,-6,6,10,15,17]
+func row8(i) = floor(i/8)
+func sq(i) = files8[i%8]+str(8-row8(i))
+func inside(i) = i >= 0 && i < 64
+func nearby(i,j) = inside(j) && abs(i%8-j%8) <= 1
+func isJump(i,j) = inside(j) && abs(i%8-j%8)*abs(row8(i)-row8(j)) == 2
+func sees(b,i,d,s,v) = nearby(i,i+d) && (b[i+d] == 0 ? sees(b,i+d,d,s,v) : b[i+d] == 5*s || b[i+d] == v*s)
+func attacked(b,i,s) {
+    return any([-1,1], x => nearby(i,i+8*s+x) && b[i+8*s+x] == s)
+        || any(jumps, d => isJump(i,i+d) && b[i+d] == s*2)
+        || any(lines8, d => (nearby(i,i+d) && b[i+d] == 6*s) || sees(b,i,d,s,abs(d)==8 || abs(d)==1 ? 4 : 3))
+}
+func checked(p) = attacked(p.b,indexOf(p.b,p.s*6),-p.s)
+func clearLine(b,i,j,d) = i+d == j || (b[i+d] == 0 && clearLine(b,i+d,j,d))
+func castle(p,i,j) {
+    let k = j > i
+    let d = k ? 1 : -1
+    let r = k ? i+3 : i-4
+    return i == (p.s == 1 ? 60 : 4) && contains(p.rights,p.s == 1 ? (k ? "K":"Q") : (k ? "k":"q")) && p.b[r] == p.s*4 && clearLine(p.b,i,r,d) && !checked(p) && !attacked(p.b,i+d,-p.s)
+}
+func shape(p,i,j) {
+    let a = abs(p.b[i])
+    let dx = j%8-i%8
+    let dy = row8(j)-row8(i)
+    let diag = abs(dx) == abs(dy)
+    let line = dx == 0 || dy == 0
+    let d = (dx == 0 ? 0 : (dx > 0 ? 1 : -1)) + (dy == 0 ? 0 : (dy > 0 ? 8 : -8))
+    return a == 1 ? (dx == 0 ? p.b[j] == 0 && (dy == -p.s || (dy == -2*p.s && row8(i) == (p.s == 1 ? 6 : 1) && p.b[i-8*p.s] == 0)) : abs(dx) == 1 && dy == -p.s && (p.b[j] != 0 || j == p.ep))
+      : a == 2 ? abs(dx*dy) == 2
+      : a == 6 ? (abs(dx) <= 1 && abs(dy) <= 1) || (dy == 0 && abs(dx) == 2 && castle(p,i,j))
+      : ((diag && a != 4) || (line && a != 3)) && clearLine(p.b,i,j,d)
+}
+func promotes(p,i,j) = abs(p.b[i]) == 1 && (j < 8 || j >= 56)
+func moved(p,i,j,q) {
+    let a = p.b[i]
+    let c = abs(a) == 6 && abs(j-i) == 2
+    let rook = c ? (j > i ? i+3 : i-4) : -1
+    let victim = abs(a) == 1 && j == p.ep ? j+8*p.s : -1
+    let newPiece = promotes(p,i,j) ? q*p.s : a
+    return map(p.b,(v,t) => t == j ? newPiece : (t == i || t == rook || t == victim) ? 0 : (c && t == (i+j)/2) ? p.s*4 : v)
+}
+func legal(p,i,j) = inside(i) && inside(j) && p.b[i]*p.s > 0 && p.b[j]*p.s <= 0 && shape(p,i,j) && !attacked(moved(p,i,j,5),abs(p.b[i]) == 6 ? j : indexOf(p.b,6*p.s),-p.s)
+func candidates(p,i) {
+    let a=abs(p.b[i])
+    let d= -8*p.s
+    let offsets=a==1 ? [d,d+d,d-1,d+1] : a==2 ? jumps : lines8+[-2,2]
+    let ray=a>=3 && a<=5
+    return filter(ray ? range(64) : map(offsets,x => x+i),j => inside(j) && p.b[j]*p.s<=0 && shape(p,i,j))
+}
+func safeAfter(p,i,j) = !attacked(moved(p,i,j,5),abs(p.b[i])==6 ? j : indexOf(p.b,6*p.s),-p.s)
+func targets(p,i) = sort(filter(candidates(p,i),j => safeAfter(p,i,j)))
+func dropRight(r,i) = i == 0 ? replace(r,"q","") : i == 7 ? replace(r,"k","") : i == 56 ? replace(r,"Q","") : i == 63 ? replace(r,"K","") : i == 4 ? replace(replace(r,"k",""),"q","") : i == 60 ? replace(replace(r,"K",""),"Q","") : r
+func stepPos(p,i,j,q) {
+    let pawn = abs(p.b[i]) == 1
+    return ["b":moved(p,i,j,q),"s":-p.s,"ep":pawn && abs(j-i) == 16 ? (i+j)/2 : -1,"rights":dropRight(dropRight(p.rights,i),j),"half":pawn || p.b[j] != 0 ? 0 : p.half+1,"full":p.full+(p.s == -1 ? 1 : 0)]
+}
+func fenPiece(a) = a == 0 ? "." : a > 0 ? letters[a] : lower(letters[-a])
+func compactRank(t) = reduce([8,7,6,5,4,3,2,1],t,(acc,n) => replace(acc,substring("........",0,n),str(n)))
+func boardText(p) = join(map(range(8),r => compactRank(join(map(slice(p.b,r*8,r*8+8),a => fenPiece(a)),""))),"/")
+func positionKey(p,strict) {
+    let ep = p.ep >= 0 && (strict || any([-1,1], d => abs(p.b[p.ep+8*p.s+d]) == 1 && legal(p,p.ep+8*p.s+d,p.ep)))
+    return boardText(p)+(p.s == 1 ? " w " : " b ")+(p.rights == "" ? "-" : p.rights)+" "+(ep ? sq(p.ep) : "-")
+}
+func fen(p) = positionKey(p,true)+" "+str(p.half)+" "+str(p.full)
+func ambiguity(p,i,j) {
+    let peers = filter(range(64),x => x != i && p.b[x] == p.b[i])
+    let others = filter(peers,x => legal(p,x,j))
+    return count(others) == 0 ? "" : !any(others,x => x%8 == i%8) ? files8[i%8] : !any(others,x => row8(x) == row8(i)) ? str(8-row8(i)) : sq(i)
+}
+func notation(p,i,j,q) {
+    let a = abs(p.b[i])
+    let cap = p.b[j] != 0 || (a == 1 && j == p.ep)
+    let prefix = a == 1 ? (cap ? files8[i%8] : "") : letters[a]+ambiguity(p,i,j)
+    return a == 6 && abs(j-i) == 2 ? (j>i ? "O-O" : "O-O-O") : prefix+(cap ? "x" : "")+sq(j)+(promotes(p,i,j) ? "="+letters[q] : "")
+}
+func bishopColor(i) = (row8(i)+i%8)%2
+func dead(b) {
+    let pieces = filter(range(64),i => b[i] != 0 && abs(b[i]) != 6)
+    return count(pieces) == 0 || (count(pieces) == 1 && abs(b[first(pieces)]) == 2) || all(pieces,i => abs(b[i]) == 3 && bishopColor(i) == bishopColor(first(pieces)))
+}
+func mateMaterial(b,s) {
+    let own = filter(b,a => a*s > 0 && a*s != 6)
+    return !dead(b) && (count(own)>1 || (count(own)==1 && (abs(first(own)) != 2 || any(b,a => a*s < 0 && abs(a) < 5))))
+}
+func movesText(m) = join(map(m,(v,i) => (i%2 == 0 ? str(1+floor(i/2))+". " : "")+v)," ")
+func score(s) = s == 1 ? "1-0" : s == -1 ? "0-1" : "1/2-1/2"

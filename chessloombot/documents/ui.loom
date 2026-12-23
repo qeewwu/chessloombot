@@ -1,0 +1,33 @@
+let controls = ["1+0","3+0","5+3","10+0","15+10"]
+let baseTimes = [60,180,300,600,900]
+let extras = [0,0,3,0,10]
+let teal = "#117565|#249982"
+func pieceImage(a) = (a>0 ? "w":"b")+str(abs(a))+".png"
+func clockLabel(t) = str(floor(max(0,ceil(t))/60))+":"+padStart(str(max(0,ceil(t))%60),2,"0")
+func viewSquare(i,flip) = flip ? 63-i : i
+func cellSize(box) = max(24,min(72,floor((box.width-32)/8),floor((box.height-174)/8)))
+component ChessClock(name,active,t,side) {
+    HStack(spacing: 8) {
+        Image(pieceImage(side*6)).frame(width: 26,height: 26).background("#d1ded0").cornerRadius(7)
+        Text(name).font(size: 14,weight: .semibold).lineLimit(1)
+        Spacer()
+        HStack(spacing:0) { Spacer(); Text(clockLabel(t)).font(size: 19,weight: .bold).monospaced().color(active ? "#ffffff":.text); Spacer() }.frame(width: 88,height: 32).background(active ? (t<=10 ? "#be453a":teal):.surface).cornerRadius(9)
+    }.fillWidth()
+}
+component Choice(label,chosen) {
+    HStack { Spacer(); Text(label).font(size: 14,weight: .semibold).color(chosen ? "#ffffff":.text); Spacer() }.fillWidth().frame(height: 37).background(chosen ? teal:.surface).cornerRadius(10)
+}
+component MenuItem(symbol,label) {
+    HStack(spacing: 12) {
+        Text(symbol).font(size:19,weight:.semibold).color(teal).frame(width:24,height:22)
+        Text(label).font(size: 15,weight: .medium)
+        Spacer()
+        Text("›").font(size:20).color(.secondary)
+    }.padding(11).fillWidth().background(.surface).cornerRadius(13)
+}
+component ToolIcon(symbol) {
+    HStack(spacing:0) { Spacer(); Text(symbol).font(size:18,weight:.medium); Spacer() }.frame(width:36,height:32).background(.surface).cornerRadius(10)
+}
+component Piece(a,n) {
+    Image(pieceImage(a)).contentMode("fit").frame(width:n,height:n)
+}

@@ -1,0 +1,585 @@
+import time
+import bot
+import plugin
+import store
+import "./profile.loom"
+import "./network.loom"
+import "./rules.loom"
+import "./ui.loom"
+state context = [:]
+state code = ""
+state rev = -1
+state mine = 0
+state invite = ""
+state phase = ""
+state sending = false
+state offer = 0
+state pollBusy = false
+state nextPoll = 0
+state leaders = []
+state selectedHistory = [:]
+state historyOnline = false
+state syncError = false
+state box = ["width":360,"height":480]
+state ru = true from plugin.recall("ru",true)
+state screen = "home"
+state interval = 2
+state flipped = false
+state bottomSide = 1
+state hints = true from plugin.recall("hints",true)
+state coords = true from plugin.recall("coords",true)
+state p = startPos
+state selected = -1
+state choices = []
+state pending = -1
+state dragFrom = -1
+state delta = [0,0]
+state recent = []
+state moves = []
+state keysSeen = []
+state check = false
+state reason = ""
+state result = "*"
+state ask = ""
+state archive = []
+state savedGames = [] from store.watch("games",[])
+state savedLoaded = false
+state clockW = 300
+state clockB = 300
+state stamp = 0
+state now = 0 from time.now(200)
+state playing = false
+state online = false
+state claimable = false
+state info = ""
+state grants = [] from plugin.grants()
+state publicName = ""
+state publicData = [:]
+state offsetMonth = 0
+state busy = false
+state me = [:]
+on saveHistory() {
+    if !contains(grants,"store") {
+        let ok=await plugin.request("store")
+        if ok { info=trc("Нажмите «Сохранить» ещё раз","Press Save again") }
+    } else {
+        savedLoaded=true
+        store.set("games",archive)
+        info=trc("Подтвердите сохранение в Telegram","Confirm saving in Telegram")
+    }
+}
+on storeError(reason,key) { info=trc("Не удалось сохранить историю","History was not saved") }
+on openLink(url,grant) {
+    if !contains(grants,grant) { let granted = await plugin.request(grant) }
+    let opened = await plugin.openURL(url)
+}
+exclusive on loadPublic() {
+    busy = true
+    info = ""
+    try {
+        if !contains(grants,"bot.call") { let granted = await plugin.request("bot.call") }
+        let profile = await bot.call("link_chess_profile",publicInput(publicName))
+        publicData = profile
+        me.chess = profile.username ?? ""
+        offsetMonth = 0
+    } catch e { info = onlineLabel(e,ru) }
+    busy = false
+}
+component ProfilePane() {
+    VStack(spacing:12,alignment:.leading) {
+        if me.elo!=nil { Text(me.name+"   ·   "+str(me.elo)+" Elo").font(size:16,weight:.semibold) }
+        Text("Chess.com").font(size:23,weight:.bold)
+        TextField(trc("Имя пользователя","Username"),text:$publicName).limit(50).frame(height:36).fillWidth().id("username")
+        Choice(label:busy ? "…" : trc("Добавить публичный профиль","Add public profile"),chosen:true).onTap { if trim(publicName)!="" { emit("loadPublic") } }.id("fetch")
+        if publicData.username != nil {
+            Button(trc("Убрать из профиля","Remove public profile")) { publicName="";emit("loadPublic") }
+            PublicStats(data:publicData,russian:ru)
+            if publicData.avatar!="" {
+                Button(trc("Открыть аватар","Open avatar")) { emit("openLink",publicData.avatar,"links:images.chesscomfiles.com") }
+            }
+            HStack {
+                Text(trc("Архив","Archives")+" · "+str(count(publicData.months))).font(size:15,weight:.bold)
+                Spacer()
+                if offsetMonth>0 { Button("‹") { offsetMonth -= 6 } }
+                if offsetMonth+6<count(publicData.months) { Button("›") { offsetMonth += 6 } }
+            }
+            for url in slice(pageOf(publicData.months,offsetMonth),0,6) key url {
+                Button(substring(url,count(url)-7,count(url))) { emit("openLink",url,"links:api.chess.com") }
+            }
+        }
+        
+    }.fillWidth()
+}
+func trc(a,b) = ru ? a : b
+func sideName(s) = s == 1 ? trc("Белые","White") : trc("Чёрные","Black")
+func secs(s) = max(0,(s==1 ? clockW : clockB)-(playing && p.s==s && stamp>0 ? max(0,now-stamp) : 0))
+func clearPick() { selected = -1; choices = []; pending = -1; dragFrom = -1; ask = "" }
+func beginLocal() {
+    clearPick()
+    p = startPos
+    moves = []
+    keysSeen = [positionKey(p,false)]
+    recent = []
+    check = false
+    claimable = false
+    result = "*"
+    reason = ""
+    clockW = baseTimes[interval]
+    clockB = clockW
+    flipped = bottomSide == -1
+    stamp = now
+    online = false
+    phase = ""
+    info = ""
+    offer = 0
+    playing = true
+    screen = "game"
+}
+func endLocal(why,winner) {
+    clockW = secs(1)
+    clockB = secs(-1)
+    playing = false
+    result = score(winner)
+    reason = why
+    clearPick()
+    archive = slice([["result":result,"moves":moves,"fen":fen(p),"time":controls[interval]]]+archive,0,20)
+}
+func timeoutLocal() {
+    if playing && !online && secs(p.s)<=0 { endLocal(trc("Время вышло","Time out"),mateMaterial(p.b,-p.s) ? -p.s : 0) }
+}
+on change(name) {
+    if name=="savedGames" {
+        if !savedLoaded && count(savedGames)>0 {
+            archive=slice(archive+savedGames,0,20)
+            savedLoaded=true
+        }
+        if archive==savedGames && screen=="history" { info=trc("Сохранено","Saved") }
+    }
+    if name=="now" {
+        timeoutLocal()
+        if online && (phase=="active" || phase=="waiting") && !pollBusy && !sending && now>=nextPoll { emit("pollGame") }
+    }
+}
+func playLocal(i,j,q) {
+    timeoutLocal()
+    if !playing || !legal(p,i,j) { return }
+    let san = notation(p,i,j,q)
+    let side = p.s
+    let next = stepPos(p,i,j,q)
+    if side == 1 { clockW = secs(1)+extras[interval] } else { clockB = secs(-1)+extras[interval] }
+    stamp = now
+    p = next
+    recent = [i,j]
+    check = checked(next)
+    clearPick()
+    var reply = false
+    for v,k in next.b {
+        if !reply && v*next.s>0 {
+            for target in candidates(next,k) {
+                if !reply && safeAfter(next,k,target) { reply=true }
+            }
+        }
+    }
+    moves.append(san+(check ? (reply ? "+" : "#") : ""))
+    let key = positionKey(next,false)
+    if next.half==0 { keysSeen = [] }
+    keysSeen.append(key)
+    let reps = count(keysSeen,k => k==key)
+    claimable = reps>=3 || next.half>=100
+    if !reply { endLocal(check ? trc("Мат","Checkmate") : trc("Пат","Stalemate"),check ? side : 0) }
+    else if dead(next.b) { endLocal(trc("Недостаточно материала","Insufficient material"),0) }
+    else if reps>=5 || next.half>=150 { endLocal(trc("Ничья","Draw"),0) }
+}
+func commitMove(i,j,q) {
+    if online {
+        if p.s==mine && !sending && legal(p,i,j) {
+            let u = sq(i)+sq(j)+(promotes(p,i,j) ? lower(letters[q]) : "")
+            clearPick()
+            emit("requestGame","make_move",moveInput(code,rev,u))
+        }
+    } else { playLocal(i,j,q) }
+}
+func pick(i) {
+    if !playing || pending>=0 || (online && (sending || p.s!=mine)) { return }
+    if contains(choices,i) {
+        if promotes(p,selected,i) { pending = i }
+        else { commitMove(selected,i,5) }
+    } else if selected != i && p.b[i]*p.s>0 {
+        selected = i
+        choices = []
+        for dest in candidates(p,i) {
+            if safeAfter(p,i,dest) { choices.append(dest) }
+        }
+        ask = ""
+    } else { clearPick() }
+}
+on pressCell(i) { pick(i) }
+on startGame() { beginLocal() }
+on promote(q) { if pending>=0 { commitMove(selected,pending,q) } }
+func dragPiece(i,x,y,dx,dy,ended,n) {
+    if !playing || pending>=0 || (online && (sending || p.s!=mine)) || p.b[i]*p.s<=0 { return }
+    if dragFrom != i {
+        if selected != i { pick(i) }
+        dragFrom = i
+    }
+    delta = [dx,dy]
+    if ended {
+        let v = viewSquare(i,flipped)
+        let col = v%8+floor((x+dx)/n)
+        let r = row8(v)+floor((y+dy)/n)
+        let dest = viewSquare(r*8+col,flipped)
+        dragFrom = -1
+        if r>=0 && r<8 && col>=0 && col<8 && contains(choices,dest) { pick(dest) }
+    }
+}
+component Board(n) {
+    ZStack(alignment: .topLeading) {
+        VStack(spacing: 0) {
+            for r in range(8) key r {
+                HStack(spacing: 0) {
+                    for c in range(8) key c {
+                        let i = viewSquare(r*8+c,flipped)
+                        let a = p.b[i]
+                        let light = (r+c)%2==0
+                        let mark = contains(recent,i)
+                        let dot = hints && contains(choices,i)
+                        let ink = light ? "#4c7b76" : "#f7f6eb"
+                        let tile = light ? "#edf0de|#d1ded0" : "#79a49a|#527d78"
+                        ZStack {
+                            if a != 0 && dragFrom != i {
+                                if count(recent)==2 && recent[1]==i {
+                                    let old=viewSquare(recent[0],flipped)
+                                    Piece(a:a,n:n).keyframes(x:[(old%8-c)*n,0],y:[(row8(old)-r)*n,0],duration:0.16,curve:"easeOut",restart:count(moves))
+                                } else { Piece(a:a,n:n) }
+                            }
+                            if dot {
+                                if a==0 { Circle().fill("#13483970").frame(width:n*0.25,height:n*0.25) }
+                                else { Circle().border("#15473dc0",3).frame(width:n-3,height:n-3) }
+                            }
+                            if coords && c==0 { Text(str(8-row8(i))).font(size:9,weight:.bold).color(ink).offset(x:5-n/2,y:7-n/2) }
+                            if coords && r==7 { Text(files8[i%8]).font(size:9,weight:.bold).color(ink).offset(x:n/2-5,y:n/2-7) }
+                        }.frame(width:n,height:n).background(check && a==p.s*6 ? "#ed8673" : i==selected ? "#f5bd56" : mark ? (light ? "#f8e9a1":"#d4c96b") : tile)
+                        .onTap { withAnimation(0.13) { pick(i) } }
+                        .onDrag { dragPiece(i,x,y,dx,dy,ended,n) }
+                        .accessibilityLabel(sq(i)+" "+(a==0 ? "" : sideName(a>0 ? 1 : -1)+" "+letters[abs(a)])).id("sq-"+sq(i))
+                    }
+                }
+            }
+        }.cornerRadius(10).clip()
+        if dragFrom>=0 {
+            let at = viewSquare(dragFrom,flipped)
+            Piece(a:p.b[dragFrom],n:n).offset(x:at%8*n+delta[0],y:row8(at)*n+delta[1])
+        }
+    }.frame(width:8*n,height:8*n)
+}
+component GamePane(n) {
+    let low = flipped ? -1 : 1
+    VStack(spacing: 7) {
+        HStack(spacing: 8) {
+            ToolIcon(symbol:"‹").onTap { screen = "home" }.id("back")
+            Text(reason != "" ? reason+"  "+result : check ? trc("Шах","Check") : controls[interval]+"   ·   "+sideName(p.s)).font(size:15,weight:.semibold)
+            Spacer()
+            ToolIcon(symbol:"⇅").onTap { flipped.toggle() }.id("flip")
+            ToolIcon(symbol:"•••").onTap { screen = "details" }.id("details")
+        }
+        ChessClock(name:sideName(-low)+(online ? trc(" · Соперник"," · Opponent") : ""),active:playing && p.s == -low,t:secs(-low),side:-low)
+        Board(n:n)
+        ChessClock(name:sideName(low)+(online ? trc(" · Вы"," · You") : ""),active:playing && p.s == low,t:secs(low),side:low)
+        if pending>=0 {
+            HStack(spacing:10) { for q in [5,4,3,2] key q { Piece(a:q*p.s,n:37).background(.surface).cornerRadius(9).onTap { commitMove(selected,pending,q) } } }
+        } else {
+            Text(info!="" ? info : offer==-1 ? trc("Ничья? Откройте •••","Draw offered · Open •••") : sending ? "…" : count(moves)==0 ? trc("Выберите фигуру","Select a piece") : join(slice(moves,max(0,count(moves)-6),count(moves)),"   ")).font(size:13,weight:.medium).color(.muted).lineLimit(1).frame(height:25)
+        }
+    }.frame(width:n*8)
+}
+
+on invoke(input) {
+    if input.point=="chatMenu" { go("online") }
+}
+func receive(g,initial,delay) {
+    if g.phase=="cancelled" {
+        me.current=""
+        playing=false
+        online=false
+        phase=""
+        code=""
+        screen="home"
+        return
+    }
+    if !initial && (g.code!=code || !online || g.rev<rev) { return }
+    if initial || g.rev!=rev {
+        let changed = initial || count(g.moves)!=count(moves)
+        if changed { clearPick() }
+        if initial { flipped = g.side<0 }
+        if initial || (phase=="waiting" && g.phase!="waiting") { screen = g.phase=="waiting" ? "waiting" : "game" }
+        online = true
+        code = g.code
+        rev = g.rev
+        mine = g.side
+        interval = g.tc
+        playing = g.phase=="active"
+        phase = g.phase
+        me.current=phase=="done" ? "" : code
+        withAnimation(0.15) { p=g.p; recent=g.recent }
+        moves=g.moves
+        check=g.check
+        reason=ending(g.reason,ru)
+        result=g.result
+        claimable=g.claim
+        offer=g.offer
+        if !playing { clearPick() }
+    }
+    clockW = g.white
+    clockB = g.black
+    stamp = now-min(0.6,max(0,delay)/2)
+    nextPoll = now+1.2
+    if syncError || initial { info="" }
+    syncError=false
+}
+exclusive on requestGame(op,args) {
+    sending=true
+    info=""
+    try {
+        if !contains(grants,"bot.call") { let yes = await plugin.request("bot.call") }
+        let sent = now
+        let g = await bot.call(op,args)
+        receive(g,op=="create_game" || op=="join_game" || op=="get_game",now-sent)
+        if op=="offer_draw" || op=="decline_draw" || op=="resign" || op=="accept_draw" || op=="claim_draw" { ask="";screen="game" }
+    } catch e { info=onlineLabel(e,ru); nextPoll=now+2 }
+    sending=false
+}
+exclusive on pollGame() {
+    pollBusy=true
+    let token=code
+    let before=now
+    try {
+        let g=await bot.call("get_game",pollInput(token,rev,phase=="waiting" || p.s!=mine))
+        if code==token && online && !sending && g.rev>=rev { receive(g,false,now-before) }
+    } catch e {
+        if code==token && online {
+            if e.parameters.code=="GAME" || e.parameters.code=="EXPIRED" {
+                online=false;playing=false;phase="";screen="home";info=trc("Приглашение истекло","Invitation expired")
+            } else {
+                info=trc("Восстановление связи…","Reconnecting…")
+                syncError=true
+                nextPoll=now+4
+            }
+        }
+    }
+    pollBusy=false
+}
+exclusive on loadAccount(op) {
+    busy=true
+    info=""
+    try {
+        if !contains(grants,"bot.call") { let yes = await plugin.request("bot.call") }
+        let data=await bot.call(op,[:])
+        if op=="get_leaderboard" { leaders=data.rows }
+        else {
+            me=data
+            if publicName=="" { publicName=data.chess }
+            if screen=="profile" && data.chess!="" && publicData.username==nil { emit("loadPublic") }
+        }
+    } catch e { info=onlineLabel(e,ru) }
+    busy=false
+}
+on copyValue(value) {
+    if contains(grants,"clipboard") {
+        plugin.copyText(value)
+        info=trc("Скопировано","Copied")
+    } else {
+        let yes=await plugin.request("clipboard")
+        info=trc("Нажмите ещё раз для копирования","Tap again to copy")
+    }
+}
+on inviteFriend() {
+    if contains(grants,"share") {
+        let sent=await plugin.share(["text":"Chess for Telegram · "+controls[interval]+" · "+trc("Введите код в разделе «Онлайн»","Enter this code in Online")+" — "+code])
+    } else { let yes=await plugin.request("share") }
+}
+func go(destination) {
+    info=""
+    ask=""
+    withAnimation(0.14) { screen=destination }
+    if destination=="profile" || destination=="online" || destination=="history" && historyOnline { emit("loadAccount","get_profile") }
+    if destination=="leaders" { emit("loadAccount","get_leaderboard") }
+}
+func pgn(m,res) = "[Event \"Chess for Telegram\"]\n[Site \"Telegram\"]\n[Date \"????.??.??\"]\n[Round \"-\"]\n[White \"White\"]\n[Black \"Black\"]\n[Result \""+res+"\"]\n\n"+movesText(m)+" "+res
+component Lobby() {
+    VStack(spacing:10) {
+        HStack {
+            Text(trc("Шахматы","Chess")).font(size:28,weight:.bold).id("title")
+            Spacer()
+            Text("RU / EN").font(size:12,weight:.semibold).color(teal).onTap { ru.toggle();plugin.remember("ru",ru) }.id("language")
+        }.frame(height:42)
+        HStack(spacing:6) {
+            VStack(spacing:6,alignment:.leading) {
+                Text(playing || phase=="waiting" ? trc("Продолжить","Resume") : trc("Новая партия","New game")).font(size:21,weight:.bold).color("#ffffff")
+                Text(playing || phase=="waiting" ? controls[interval]+"   ·   "+(online ? trc("Онлайн","Online") : trc("Вдвоём","Local")) : trc("Двое за одной доской","Two players, one board")).font(size:13).color("#c4e3d6")
+            }
+            Spacer()
+            ZStack {
+                Circle().fill("#f2c877").frame(width:68,height:68)
+                Piece(a:2,n:65)
+            }.frame(width:78,height:78)
+        }.padding(16).fillWidth().background("#164f49").cornerRadius(18).onTap { go(phase=="waiting" ? "waiting" : playing ? "game" : "new") }.id("local")
+        if !playing && phase!="waiting" {
+            MenuItem(symbol:"↗",label:trc("Онлайн с соперником","Play online")).onTap { go("online") }.id("online")
+        }
+        MenuItem(symbol:"♙",label:trc("Профиль","Profile")).onTap { go("profile") }.id("profile")
+        MenuItem(symbol:"↺",label:trc("История партий","Game history")).onTap { go("history") }.id("history")
+        MenuItem(symbol:"♛",label:trc("Таблица лидеров","Leaderboard")).onTap { go("leaders") }.id("leaders")
+        MenuItem(symbol:"⚙",label:trc("Настройки","Settings")).onTap { go("settings") }.id("settings")
+    }.fillWidth()
+}
+component SetupPane(remote) {
+    VStack(spacing:13,alignment:.leading) {
+        if remote && me.current!=nil && me.current!="" {
+            Choice(label:trc("Вернуться в партию","Resume game"),chosen:true).onTap { emit("requestGame","get_game",pollInput(me.current,-1,false)) }.id("resume")
+        }
+        Text(trc("Время · минуты + секунды","Time · minutes + seconds")).font(size:14,weight:.semibold)
+        HStack(spacing:5) {
+            for t,i in controls key i { Choice(label:t,chosen:interval==i).onTap { interval=i }.id("time-"+str(i)) }
+        }
+        Text(trc("Ваша сторона","Your side")).font(size:14,weight:.semibold)
+        HStack(spacing:8) {
+            for s in [1,-1] key s { Choice(label:sideName(s),chosen:bottomSide==s).onTap { bottomSide=s }.id("side-"+str(s)) }
+        }
+        if remote {
+            Choice(label:trc("Пригласить друга","Invite a friend"),chosen:true).onTap { emit("requestGame","create_game",lobbyInput(interval,bottomSide,false)) }.id("invite")
+            Choice(label:trc("Найти соперника","Find opponent"),chosen:false).onTap { emit("requestGame","create_game",lobbyInput(interval,bottomSide,true)) }.id("find")
+            Text(trc("В поиске цвет зависит от очереди","Queue assigns the available side")).font(size:12).color(.muted)
+            HStack(spacing:10) {
+                TextField(trc("Код партии","Game code"),text:$invite).limit(16).fillWidth().frame(height:34).id("code")
+                Button(trc("Войти","Join")) { emit("requestGame","join_game",["code":upper(trim(invite))]) }.id("join")
+            }
+        } else {
+            Choice(label:trc("Начать партию","Start game"),chosen:true).onTap { beginLocal() }.id("start")
+            Text(trc("Часы идут и при переходе в меню.","Clocks keep running in the menu.")).font(size:13).color(.muted)
+        }
+    }.fillWidth()
+}
+component WaitPane() {
+    VStack(spacing:14) {
+        Piece(a:mine*2,n:80)
+        Text(trc("Ожидание соперника","Waiting for opponent")).font(size:20,weight:.bold)
+        Text(controls[interval]+"  ·  "+sideName(mine)).color(.muted)
+        Text(code).font(size:24,weight:.bold).monospaced().id("inviteCode")
+        Choice(label:trc("Поделиться в Telegram","Share in Telegram"),chosen:true).onTap { emit("inviteFriend") }
+        Choice(label:trc("Скопировать код","Copy code"),chosen:false).onTap { emit("copyValue",code) }
+        Text(trc("Код действует 10 минут","Code valid for 10 minutes")).color(.muted)
+        Button(trc("Отменить","Cancel")) { emit("requestGame","cancel_game",["code":code]) }.id("cancel")
+    }.fillWidth()
+}
+component NotationPane(list,res,position) {
+    VStack(spacing:10,alignment:.leading) {
+        Text(res+"   ·   "+str(count(list))+trc(" полуходов"," plies")).font(size:16,weight:.semibold)
+        HStack(spacing:8) {
+            Choice(label:trc("Копировать PGN","Copy PGN"),chosen:false).onTap { emit("copyValue",pgn(list,res)) }.id("pgn")
+            Choice(label:trc("Копировать FEN","Copy FEN"),chosen:false).onTap { emit("copyValue",position) }.id("fen")
+        }
+        Text(movesText(list)).font(size:15).lineLimit(100).fillWidth()
+        Text(position).font(size:12).monospaced().color(.muted).lineLimit(6).fillWidth()
+    }.fillWidth()
+}
+component DetailsPane() {
+    VStack(spacing:12) {
+        if playing {
+            if ask!="" {
+                Text(ask=="resign" ? trc("Подтвердить сдачу?","Confirm resignation?") : trc("Оба игрока согласны?","Both players agree?")).font(size:16,weight:.semibold)
+                HStack(spacing:8) {
+                    Choice(label:trc("Да","Confirm"),chosen:true).onTap {
+                        if online { emit("requestGame",ask,["code":code,"rev":rev]) }
+                        else {
+                            if ask=="resign" { endLocal(trc("Сдача","Resigned"),-p.s) }
+                            else { endLocal(trc("Ничья","Draw"),0) }
+                            screen="game"
+                        }
+                    }.id("confirm")
+                    Choice(label:trc("Нет","Cancel"),chosen:false).onTap { ask="" }
+                }
+            } else {
+                Choice(label:trc("Сдаться","Resign"),chosen:false).onTap { ask="resign" }.id("resign")
+                if online && offer==-1 {
+                    Button(trc("Принять ничью","Accept draw")) { emit("requestGame","accept_draw",["code":code,"rev":rev]) }
+                    Button(trc("Отклонить","Decline")) { emit("requestGame","decline_draw",["code":code,"rev":rev]) }
+                } else if offer==0 {
+                    Choice(label:trc("Предложить ничью","Offer draw"),chosen:false).onTap {
+                        if online { emit("requestGame","offer_draw",["code":code,"rev":rev]) } else { ask="draw" }
+                    }.id("draw")
+                } else { Text(trc("Ничья предложена","Draw offered")) }
+                if claimable && (!online || mine==p.s) {
+                    Button(trc("Заявить ничью","Claim draw")) {
+                        if online { emit("requestGame","claim_draw",["code":code,"rev":rev]) }
+                        else { endLocal(trc("Ничья","Draw"),0);screen="game" }
+                    }
+                }
+            }
+        }
+        NotationPane(list:moves,res:result,position:fen(p))
+    }.fillWidth()
+}
+component HistoryPane() {
+    let list=historyOnline ? (me.history ?? []) : archive
+    VStack(spacing:10) {
+        HStack(spacing:8) {
+            Choice(label:trc("За доской","Local"),chosen:!historyOnline).onTap { historyOnline=false }
+            Choice(label:trc("Онлайн","Online"),chosen:historyOnline).onTap { historyOnline=true;emit("loadAccount","get_profile") }
+        }
+        if !historyOnline && count(list)>0 {
+            Button(trc("Сохранить на устройстве","Save on device")) { emit("saveHistory") }.id("save")
+        }
+        if count(list)==0 && !busy { Text(trc("Завершённых партий пока нет","No completed games yet")).color(.muted) }
+        for item,i in slice(list,0,20) key i {
+            MenuItem(symbol:"♟",label:item.result+"     "+(item.time ?? controls[item.tc])+"     "+str(count(item.moves))+trc(" п/х"," plies")).onTap { selectedHistory=item;go("record") }
+        }
+    }.fillWidth()
+}
+component Preferences() {
+    VStack(spacing:12) {
+        HStack(spacing:8) {
+            Choice(label:"Русский",chosen:ru).onTap { ru=true;plugin.remember("ru",true) }
+            Choice(label:"English",chosen:!ru).onTap { ru=false;plugin.remember("ru",false) }
+        }
+        HStack { Text(trc("Координаты","Coordinates"));Spacer();Toggle($coords).onChange { plugin.remember("coords",coords) } }
+        HStack { Text(trc("Допустимые ходы","Legal moves"));Spacer();Toggle($hints).onChange { plugin.remember("hints",hints) } }
+        Text(trc("Тема доски следует оформлению Telegram.","Board follows the Telegram theme.")).font(size:13).color(.muted)
+    }.fillWidth()
+}
+func heading(s) = s=="profile" ? trc("Профиль","Profile") : s=="online" ? trc("Онлайн","Online") : s=="new" ? trc("Новая партия","New game") : s=="leaders" ? trc("Лидеры","Leaderboard") : s=="settings" ? trc("Настройки","Settings") : s=="waiting" ? trc("Приглашение","Invitation") : s=="history" ? trc("История","History") : trc("Партия","Game")
+component Pages() {
+    VStack(spacing:13,alignment:.leading) {
+        if screen!="home" {
+            HStack(spacing:10) {
+                ToolIcon(symbol:"‹").onTap { go(screen=="details" ? "game" : screen=="record" ? "history" : "home") }.id("back")
+                Text(heading(screen)).font(size:21,weight:.bold)
+                Spacer()
+                if busy || sending { Text("…") }
+            }
+        }
+        if info!="" { Text(info).font(size:13).color(.muted).lineLimit(4) }
+        if screen=="home" { Lobby() }
+        else if screen=="profile" { ProfilePane() }
+        else if screen=="settings" { Preferences() }
+        else if screen=="new" || screen=="online" { SetupPane(remote:screen=="online") }
+        else if screen=="waiting" { WaitPane() }
+        else if screen=="details" { DetailsPane() }
+        else if screen=="history" { HistoryPane() }
+        else if screen=="record" { NotationPane(list:selectedHistory.moves,res:selectedHistory.result,position:selectedHistory.fen) }
+        else if screen=="leaders" {
+            if !busy && count(leaders)==0 { Text(trc("Здесь появятся результаты онлайн-партий","Play online to enter the rankings")).color(.muted) }
+            for player,i in slice(leaders,0,30) key i {
+                HStack(spacing:12) {
+                    Text(str(i+1)).color(teal)
+                    Text(player.name).lineLimit(1)
+                    Spacer()
+                    Text(str(player.elo)).font(size:15,weight:.bold)
+                }.padding(12).fillWidth().background(.surface).cornerRadius(10)
+            }
+        }
+    }.frame(width:max(200,min(box.width-32,454)))
+}
+VStack {
+    if screen=="game" { GamePane(n:cellSize(box)) }
+    else { ScrollView { HStack(spacing:0) { Spacer(); Pages(); Spacer() }.padding(12).fillWidth() }.fillWidth().fillHeight() }
+}.fillWidth().fillHeight().background(.background).geometry($box)

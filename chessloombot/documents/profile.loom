@@ -1,0 +1,15 @@
+component PublicStats(data,russian) {
+    VStack(spacing: 9,alignment:.leading) {
+        Text(data.username).font(size:21,weight:.bold)
+        if data.name!="" { Text(data.name).color(.muted) }
+        Text(russian ? "Публичный профиль · владение не проверено" : "Public profile · ownership unverified").font(size:12).color(.muted)
+        for t in slice(data.ratings,0,3) key t.label {
+            HStack(spacing:8) {
+                Text(t.label).font(size:14,weight:.semibold)
+                Text(str(t.elo)).font(size:16,weight:.bold)
+                Spacer()
+                Text("+"+str(t.wins)+"  −"+str(t.losses)+"  ="+str(t.draws)).font(size:12)
+            }.padding(12).fillWidth().background(.surface).cornerRadius(12)
+        }
+    }.fillWidth()
+}

@@ -1,0 +1,11 @@
+func onlineLabel(err,rus) = err.type=="DENIED" ? (rus ? "Разрешите вызовы бота" : "Allow bot calls") : (err.message ?? (rus ? "Нет соединения" : "Connection failed"))
+func publicInput(name) = ["username":lower(trim(name))]
+func pageOf(list,offset) = slice(list,offset,min(count(list),offset+6))
+func moveInput(code,rev,uci) = ["code":code,"rev":rev,"move":uci]
+func pollInput(code,rev,wait) = ["code":code,"rev":rev,"wait":wait]
+func lobbyInput(tc,side,pool) = ["tc":tc,"side":side,"pool":pool]
+func ending(key,rus) {
+    let a = ["timeout":"Время","resign":"Сдача","mate":"Мат","agreed":"Ничья","claim":"Ничья","automatic":"Ничья","stalemate":"Пат","material":"Ничья"]
+    let b = ["timeout":"Time","resign":"Resigned","mate":"Mate","agreed":"Draw","claim":"Draw","automatic":"Draw","stalemate":"Stalemate","material":"Draw"]
+    return (rus ? a[key] : b[key]) ?? ""
+}

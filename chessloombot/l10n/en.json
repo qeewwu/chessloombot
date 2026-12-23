@@ -1,0 +1,9 @@
+{
+  "Permission.ui.page": "Open the chessboard in Telegram.",
+  "Permission.bot.call": "Online games, invites and Elo on @chessloombot.",
+  "Permission.clipboard": "Copy a game, position or invitation on click.",
+  "Permission.share": "Invite a friend with Telegram’s share sheet.",
+  "Permission.links:api.chess.com": "Open a monthly archive.",
+  "Permission.links:images.chesscomfiles.com": "Open the public avatar.",
+  "Permission.store": "Save finished local games on this device when you choose Save."
+}

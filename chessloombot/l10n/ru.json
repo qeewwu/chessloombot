@@ -1,0 +1,9 @@
+{
+  "Permission.ui.page": "Открывать доску в Telegram.",
+  "Permission.bot.call": "Играть онлайн, просматривать Elo и публичные профили через @chessloombot.",
+  "Permission.clipboard": "Копировать FEN, PGN или код по нажатию.",
+  "Permission.share": "Открывать окно отправки приглашения.",
+  "Permission.links:api.chess.com": "Открывать архив по месяцам.",
+  "Permission.links:images.chesscomfiles.com": "Открывать аватар публичного профиля.",
+  "Permission.store": "Сохранять локальную историю на этом устройстве по кнопке."
+}

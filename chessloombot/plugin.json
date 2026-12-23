@@ -1,0 +1,76 @@
+{
+  "format": 1,
+  "id": "dev.chess-for-telegram",
+  "name": "Chess for Telegram",
+  "author": "qeewwu",
+  "version": "1.0.0",
+  "minimumEngineVersion": "1.9.0",
+  "documents": {
+    "main": "documents/main.loom"
+  },
+  "permissions": [
+    {
+      "id": "ui.page",
+      "required": true,
+      "reason": "Open the chessboard in Telegram."
+    },
+    {
+      "id": "bot.call",
+      "reason": "Online games, invites and Elo on @chessloombot.",
+      "required": false
+    },
+    {
+      "id": "clipboard",
+      "reason": "Copy a game, position or invitation on click.",
+      "required": false
+    },
+    {
+      "id": "share",
+      "reason": "Invite a friend with Telegram’s share sheet.",
+      "required": false
+    },
+    {
+      "id": "links:api.chess.com",
+      "reason": "Open a monthly archive.",
+      "required": false
+    },
+    {
+      "id": "links:images.chesscomfiles.com",
+      "reason": "Open the public avatar.",
+      "required": false
+    },
+    {
+      "id": "store",
+      "required": false,
+      "reason": "Save finished local games on this device when you choose Save."
+    }
+  ],
+  "extensions": [
+    {
+      "point": "page",
+      "id": "play",
+      "title": "Chess for Telegram",
+      "document": "main"
+    },
+    {
+      "point": "chatListMenu",
+      "id": "chess",
+      "title": "Chess for Telegram",
+      "document": "main"
+    },
+    {
+      "point": "chatMenu",
+      "id": "invite",
+      "title": "Chess for Telegram",
+      "document": "main"
+    }
+  ],
+  "bot": {
+    "username": "chessloombot",
+    "origin": "https://app9024966306.tgcloud.ai",
+    "key": "cc5e00f166c046f51fbd9c5a98d8629ebc78a1f66bc22ea6c7cf0c70f018478f",
+    "longPoll": [
+      "get_game"
+    ]
+  }
+}
